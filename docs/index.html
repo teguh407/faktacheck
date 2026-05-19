@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>FaktaCheck — Cek Hoax Bahasa Indonesia</title>
+<meta name="description" content="Pipeline cek fakta bahasa Indonesia dengan sumber Kominfo, Tempo, Mafindo, dan cekfakta. Powered by Xiaomi MiMo." />
+<style>
+  :root{--bg:#0b0f1a;--panel:#121829;--ink:#e6ebff;--mut:#8b95b8;--accent:#ff6900;--ok:#3ddc97;--bad:#ff5d6c;--warn:#ffb547;--line:#222b44}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:ui-sans-serif,system-ui,Inter,sans-serif;background:var(--bg);color:var(--ink);line-height:1.55}
+  header{padding:64px 24px 32px;text-align:center;background:radial-gradient(ellipse at top,#1a2444 0%,var(--bg) 70%)}
+  h1{margin:0 0 12px;font-size:clamp(36px,6vw,64px);letter-spacing:-.02em}
+  .tag{color:var(--mut);max-width:680px;margin:0 auto;font-size:18px}
+  .badges{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+  .badge{font-size:12px;padding:4px 10px;border:1px solid var(--line);border-radius:999px;color:var(--mut)}
+  main{max-width:1040px;margin:0 auto;padding:32px 24px 96px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin:32px 0}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px}
+  .card h3{margin:0 0 8px;font-size:16px}
+  .card p{margin:0;color:var(--mut);font-size:14px}
+  pre{background:#0a0e18;border:1px solid var(--line);border-radius:14px;padding:18px;overflow:auto;font-size:13px}
+  .demo{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:24px;margin:24px 0}
+  textarea,input{width:100%;background:#0a0e18;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:12px;font:inherit}
+  textarea{min-height:90px;font-size:14px}
+  button{background:var(--accent);color:#fff;border:0;padding:12px 18px;border-radius:10px;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.5;cursor:wait}
+  .row{display:flex;gap:12px;align-items:center;margin-top:12px;flex-wrap:wrap}
+  .out{margin-top:18px;padding:18px;background:#0a0e18;border:1px solid var(--line);border-radius:12px;display:none}
+  .verdict{display:inline-block;padding:6px 14px;border-radius:999px;font-weight:700;font-size:14px}
+  .v-true{background:#143;color:var(--ok)}
+  .v-false{background:#412;color:var(--bad)}
+  .v-half{background:#421;color:var(--warn)}
+  .v-unk{background:#222;color:var(--mut)}
+  .ev{padding:10px 12px;border-left:3px solid var(--line);margin:6px 0;background:#101728;border-radius:0 8px 8px 0;font-size:13px}
+  .ev.cited{border-left-color:var(--accent)}
+  .ev .tier{font-size:11px;color:var(--mut);margin-left:6px}
+  footer{text-align:center;color:var(--mut);font-size:13px;padding:24px}
+  a{color:var(--accent)}
+  .arch{font-family:ui-monospace,Menlo,monospace;font-size:11px;line-height:1.4;color:var(--mut);white-space:pre}
+</style>
+</head>
+<body>
+<header>
+  <h1>🔍 FaktaCheck</h1>
+  <p class="tag">Cek hoax bahasa Indonesia. Lima agent paralel: extract claim → search berita ID → cross-check arsip Kominfo → verify → laporan dengan sitasi.</p>
+  <div class="badges">
+    <span class="badge">Python 3.11+</span>
+    <span class="badge">MiMo-native</span>
+    <span class="badge">Multi-agent</span>
+    <span class="badge">Bahasa Indonesia</span>
+    <span class="badge">MIT</span>
+  </div>
+  <div class="row" style="justify-content:center;margin-top:24px">
+    <a href="https://github.com/teguh407/faktacheck"><button>⭐ GitHub</button></a>
+  </div>
+</header>
+
+<main>
+  <div class="grid">
+    <div class="card"><h3>🎯 ClaimExtractor</h3><p>Pecah teks panjang jadi atomic claims yang bisa dicek satu per satu.</p></div>
+    <div class="card"><h3>🔎 NewsScout</h3><p>Tempo, Kompas, Antara, Detik, CNN ID, Tirto, Katadata. Tier-2 sumber.</p></div>
+    <div class="card"><h3>📚 ArchiveCheck</h3><p>Kominfo, BPS, ESDM, Kemenkes, OJK. Tier-1 sumber resmi.</p></div>
+    <div class="card"><h3>🧠 Verifier</h3><p>MiMo reasoning bobot tier sumber → label + confidence + citation.</p></div>
+    <div class="card"><h3>📝 Reporter</h3><p>Markdown / JSON / PDF dengan inline citation [1][2].</p></div>
+  </div>
+
+  <h2>Arsitektur</h2>
+  <pre class="arch">                    ┌──────────────────────────┐
+                    │  CLAIM INPUT             │
+                    └────────────┬─────────────┘
+                                 ▼
+                    ┌──────────────────────────┐
+                    │ 🎯 ClaimExtractor        │
+                    └────────────┬─────────────┘
+                                 │
+                ┌────────────────┼────────────────┐
+                ▼                ▼                ▼
+      ┌─────────────────┐ ┌─────────────────┐ ┌─────────────────┐
+      │ 🔎 NewsScout    │ │ 📚 ArchiveCheck │ │ 🌐 WebSearch    │
+      └────────┬────────┘ └────────┬────────┘ └────────┬────────┘
+               └──────────────────┼─────────────────────┘
+                                  ▼
+                    ┌──────────────────────────┐
+                    │ 🧠 Verifier (MiMo)       │
+                    └────────────┬─────────────┘
+                                 ▼
+                    ┌──────────────────────────┐
+                    │ 📝 Reporter +citations   │
+                    └──────────────────────────┘</pre>
+
+  <div class="demo">
+    <h2>Demo (mock)</h2>
+    <p style="color:var(--mut);margin-top:0">GH Pages versi static — output ini deterministic. Versi live butuh API key MiMo + Serper. Run lokal sesuai README.</p>
+    <textarea id="claim">Pemerintah resmi naikin BBM Pertalite jadi Rp 15.000/liter mulai 1 Juni 2026</textarea>
+    <div class="row">
+      <button id="run">🔍 Cek fakta</button>
+      <button id="ex1" style="background:#243;color:var(--ink);font-weight:400">contoh: BBM</button>
+      <button id="ex2" style="background:#243;color:var(--ink);font-weight:400">contoh: TikTok blokir</button>
+      <button id="ex3" style="background:#243;color:var(--ink);font-weight:400">contoh: Vaksin wajib</button>
+    </div>
+    <div class="out" id="out"></div>
+  </div>
+
+  <h2>Quickstart</h2>
+  <pre>git clone https://github.com/teguh407/faktacheck.git
+cd faktacheck
+python3.11 -m venv venv && source venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env  # paste MIMO_API_KEY + SERPER_API_KEY
+python -m src.main "Kominfo blokir TikTok mulai Juni 2026"</pre>
+</main>
+
+<footer>
+  Built with ❤️ in Indonesia · Powered by <a href="https://platform.xiaomimimo.com">Xiaomi MiMo</a> · Tools bantu, bukan otoritas akhir.
+</footer>
+
+<script>
+const samples = {
+  bbm: {
+    claim: "Pemerintah resmi naikin BBM Pertalite jadi Rp 15.000/liter mulai 1 Juni 2026",
+    label: "TIDAK BISA DIVERIFIKASI", cls: "v-unk", conf: 0.31,
+    reasoning: "Tidak ditemukan rilis resmi Kominfo, ESDM, atau Pertamina yang mengonfirmasi kenaikan tersebut. Nilai Rp 15.000 di luar range harga eceran tertinggi terbaru.",
+    ev: [
+      {n:1, src:"esdm.go.id", tier:1, title:"Harga BBM acuan terkini", cited:true},
+      {n:2, src:"pertamina.com", tier:1, title:"Daftar harga BBM Pertamina", cited:true},
+      {n:3, src:"tempo.co", tier:2, title:"Update harga BBM 2026", cited:false},
+    ]
+  },
+  tiktok: {
+    claim: "Kominfo blokir TikTok mulai Juni 2026 karena pelanggaran data",
+    label: "SALAH", cls: "v-false", conf: 0.88,
+    reasoning: "Rilis resmi Kominfo terbaru tidak mencantumkan rencana pemblokiran. Mafindo dan cekfakta.com sudah memberi label hoax pada klaim serupa di periode sebelumnya.",
+    ev: [
+      {n:1, src:"kominfo.go.id", tier:1, title:"Pernyataan resmi Kominfo soal platform digital", cited:true},
+      {n:2, src:"cekfakta.com", tier:3, title:"[HOAX] Pemblokiran TikTok", cited:true},
+      {n:3, src:"turnbackhoax.id", tier:3, title:"CEK FAKTA: TikTok diblokir", cited:true},
+    ]
+  },
+  vaksin: {
+    claim: "Kemenkes umumkan vaksin Covid-19 wajib tiap 6 bulan",
+    label: "MENYESATKAN", cls: "v-half", conf: 0.74,
+    reasoning: "Kemenkes merekomendasikan booster bagi kelompok rentan, bukan kewajiban universal tiap 6 bulan. Klaim mendistorsi rekomendasi medis menjadi mandat hukum.",
+    ev: [
+      {n:1, src:"kemkes.go.id", tier:1, title:"Pedoman booster Covid-19 kelompok rentan", cited:true},
+      {n:2, src:"kompas.com", tier:2, title:"Penjelasan Kemenkes soal booster", cited:true},
+    ]
+  }
+};
+function render(s){
+  const out = document.getElementById('out');
+  out.style.display='block';
+  out.innerHTML = `
+    <div><span class="verdict ${s.cls}">${s.label}</span> &nbsp;<small style="color:var(--mut)">confidence ${s.conf.toFixed(2)}</small></div>
+    <h3 style="margin:14px 0 6px">Reasoning</h3>
+    <div>${s.reasoning}</div>
+    <h3 style="margin:14px 0 6px">Evidence (${s.ev.length})</h3>
+    ${s.ev.map(e => `<div class="ev${e.cited?' cited':''}">[${e.n}]${e.cited?' ⭐':''} <b>${e.src}</b> <span class="tier">tier${e.tier}</span><br/>${e.title}</div>`).join('')}
+  `;
+}
+document.getElementById('run').addEventListener('click', () => {
+  const txt = document.getElementById('claim').value.toLowerCase();
+  let key='bbm';
+  if(txt.includes('tiktok')) key='tiktok';
+  else if(txt.includes('vaksin')) key='vaksin';
+  render(samples[key]);
+});
+['ex1','ex2','ex3'].forEach((id,i)=>{
+  const k = ['bbm','tiktok','vaksin'][i];
+  document.getElementById(id).addEventListener('click', ()=>{
+    document.getElementById('claim').value = samples[k].claim;
+    render(samples[k]);
+  });
+});
+</script>
+</body>
+</html>
